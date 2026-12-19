@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% from "components.html" import badge, field_error, validation_attrs %}
+{% block title %}HD-{{ '%04d' | format(ticket.id) }}{% endblock %}
+{% block content %}
+    <a class="back-link" href="{{ url_for('tickets.queue') }}">Ticket queue</a>
+    <div class="detail-heading">
+        <div class="detail-meta">
+            <span class="ticket-id">HD-{{ '%04d' | format(ticket.id) }}</span>
+            {{ badge(ticket.status, 'status') }} {{ badge(ticket.priority, 'priority') }}
+            {% if overdue %}<span class="badge priority-high">Overdue</span>{% endif %}
+        </div>
+        <h1>{{ ticket.title }}</h1>
+    </div>
+    {% if errors.get('form') %}<p class="error-summary" role="alert">{{ errors.form }}</p>{% endif %}
+    <div class="detail-grid">
+        <div class="detail-main">
+            <section class="panel form-panel">
+                <h2>Issue description</h2>
+                <p class="record-text">{{ ticket.description }}</p>
+            </section>
+            {% if next_status %}
+                <form class="panel form-panel form-stack" method="post">
+                    <h2>Update ticket</h2>
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="version" value="{{ ticket.version }}">
+                    {% if errors and not errors.get('form') %}
+                        <p class="error-summary" role="alert">Review the highlighted fields.</p>
+                    {% endif %}
+                    <div class="form-grid">
+                        <div>
+                            <label for="assignee">Assignee</label>
+                            <select name="assignee" id="assignee" {{ validation_attrs(errors, 'assignee') }}>
+                                <option value="" {% if not values.assignee %}selected{% endif %}>Unassigned</option>
+                                {% for person in people %}
+                                    <option value="{{ person.id }}" {% if values.assignee == person.id | string %}selected{% endif %}>{{ person.name }}</option>
+                                {% endfor %}
+                            </select>
+                            {{ field_error(errors, 'assignee') }}
+                        </div>
+                        <div>
+                            <label for="status">Status</label>
+                            <select name="status" id="status" {{ validation_attrs(errors, 'status') }}>
+                                {% for option in (ticket.status, next_status) %}
+                                    <option {% if values.status == option %}selected{% endif %}>{{ option }}</option>
+                                {% endfor %}
+                            </select>
+                            {{ field_error(errors, 'status') }}
+                        </div>
+                    </div>
+                    <div>
+                        <label for="resolution_notes">Resolution notes</label>
+                        <textarea name="resolution_notes" id="resolution_notes" maxlength="3000" rows="5"
+                            {% if not errors.get('resolution_notes') %}aria-describedby="notes-hint"{% endif %}
+                            {{ validation_attrs(errors, 'resolution_notes') }}>{{ values.resolution_notes }}</textarea>
+                        <small class="muted" id="notes-hint">Required to resolve a ticket. Record the fix and how you verified it.</small>
+                        {{ field_error(errors, 'resolution_notes') }}
+                    </div>
+                    <div class="actions"><button class="button primary" type="submit">Save changes</button></div>
+                </form>
+            {% else %}
+                <section class="panel form-panel">
+                    <h2>Resolution notes</h2>
+                    <p class="record-text">{{ ticket.resolution_notes }}</p>
+                </section>
+            {% endif %}
+        </div>
+
+        <section class="panel form-panel">
+            <h2>Ticket details</h2>
+            <dl class="properties">
+                <div><dt>Category</dt><dd>{{ ticket.category }}</dd></div>
+                <div><dt>Assignee</dt><dd>{{ ticket.assignee }}</dd></div>
+                <div><dt>Created</dt><dd>{{ ticket.created_at | utc_time }}</dd></div>
+                <div><dt>Updated</dt><dd>{{ ticket.updated_at | utc_time }}</dd></div>
+                <div><dt>Due</dt><dd>{{ ticket.due_at | utc_time }}</dd></div>
+                <div><dt>Resolved</dt><dd>{{ ticket.resolved_at | utc_time }}</dd></div>
+                <div><dt>Closed</dt><dd>{{ ticket.closed_at | utc_time }}</dd></div>
+            </dl>
+        </section>
+    </div>
+{% endblock %}

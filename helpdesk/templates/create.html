@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% from "components.html" import field_error, validation_attrs %}
+{% block title %}New ticket{% endblock %}
+{% block content %}
+    <a class="back-link" href="{{ url_for('tickets.queue') }}">Ticket queue</a>
+    <div class="page-heading"><h1>New ticket</h1></div>
+    <form class="panel form-panel form-stack" method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% if errors %}<p class="error-summary" role="alert">Review the highlighted fields.</p>{% endif %}
+        <div>
+            <label for="title">Title</label>
+            <input id="title" name="title" value="{{ values.title }}" required maxlength="100" {{ validation_attrs(errors, 'title') }}>
+            {{ field_error(errors, 'title') }}
+        </div>
+        <div>
+            <label for="description">Issue description</label>
+            <textarea id="description" name="description" rows="6" required maxlength="3000" {{ validation_attrs(errors, 'description') }}>{{ values.description }}</textarea>
+            <small class="muted">Include symptoms and troubleshooting steps. Use fictional details.</small>
+            {{ field_error(errors, 'description') }}
+        </div>
+        <div class="form-grid">
+            <div>
+                <label for="category">Category</label>
+                <select id="category" name="category" required {{ validation_attrs(errors, 'category') }}>
+                    <option value="">Choose a category</option>
+                    {% for option in categories %}
+                        <option {% if values.category == option %}selected{% endif %}>{{ option }}</option>
+                    {% endfor %}
+                </select>
+                {{ field_error(errors, 'category') }}
+            </div>
+            <div>
+                <label for="priority">Priority</label>
+                <select id="priority" name="priority" required {{ validation_attrs(errors, 'priority') }}>
+                    {% for option in priorities %}
+                        <option {% if values.priority == option %}selected{% endif %}>{{ option }}</option>
+                    {% endfor %}
+                </select>
+                {{ field_error(errors, 'priority') }}
+            </div>
+        </div>
+        <div class="actions">
+            <button class="button primary" type="submit">Create ticket</button>
+            <a class="text-link" href="{{ url_for('tickets.queue') }}">Cancel</a>
+        </div>
+    </form>
+{% endblock %}

@@ -1,0 +1,13 @@
+{% macro badge(value, kind) %}
+<span class="badge {{ kind }}-{{ value | lower | replace(' ', '-') }}">{{ value }}</span>
+{% endmacro %}
+
+{% macro field_error(errors, name) %}
+    {% if errors.get(name) %}
+        <small class="field-error" id="{{ name }}-error">{{ errors[name] }}</small>
+    {% endif %}
+{% endmacro %}
+
+{% macro validation_attrs(errors, name) %}
+    {% if errors.get(name) %}aria-invalid="true" aria-describedby="{{ name }}-error"{% endif %}
+{% endmacro %}
