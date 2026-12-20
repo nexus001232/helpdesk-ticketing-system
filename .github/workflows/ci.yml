@@ -24,7 +24,7 @@ jobs:
           python-version: "3.14"
 
       - name: Install dev dependencies
-        run: python -m pip install --upgrade pip && pip install -r requirements-dev.txt
+        run: python -m pip install -r requirements-dev.txt
 
       - name: Run pytest suite
         run: pytest -v
@@ -38,10 +38,12 @@ jobs:
           test -f compose.yaml
           HELPDESK_PASSWORD_HASH=ci-check docker compose -f compose.yaml config -q
           python3 -c '
-          import pathlib
+          import json, pathlib
           dockerfile = pathlib.Path("Dockerfile").read_text(encoding="utf-8")
           assert "USER 10001:10001" in dockerfile
           assert "HEALTHCHECK" in dockerfile
+          probe = dockerfile.split("    CMD ", 1)[1].splitlines()[0]
+          compile(json.loads(probe)[2], "healthcheck", "exec")
           compose_text = pathlib.Path("compose.yaml").read_text(encoding="utf-8")
           try:
               import yaml
@@ -54,5 +56,9 @@ jobs:
 
       - name: Check portable paths (no machine-specific paths)
         run: |
-          PATTERN='/ho''me/|/Us''ers/|C:\\Users\\'
-          ! grep -rnE "$PATTERN" helpdesk lab tests docs .github --exclude='*.png' --exclude='*.webm'
+          PATTERN='/ho''me/|/Us''ers/|justin''gntg|1140''9317A|cr_''child_|th''r_|C:\\Users\\'
+          if git grep -nE "$PATTERN" -- . ':!*.png' ':!*.webm'; then
+            exit 1
+          else
+            test "$?" -eq 1
+          fi

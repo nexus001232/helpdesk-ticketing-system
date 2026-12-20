@@ -26,7 +26,6 @@ EXPOSE 5198
 # container environment, the probe authenticates without passing secrets on argv and
 # requires HTTP 200; otherwise it accepts 200 or 401 and fails on 503 or connection error.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD ["python", "-c", "import base64, os, sys, urllib.error, urllib.request; pwd=os.environ.get('HELPDESK_HEALTHCHECK_PASSWORD'); hdrs={'Authorization': 'Basic ' + base64.b64encode(('operator:' + pwd).encode()).decode()} if pwd else {}; req=urllib.request.Request('http://127.0.0.1:5198/healthz', headers=hdrs); \
-try: code=urllib.request.urlopen(req, timeout=3).status\nexcept urllib.error.HTTPError as e: code=e.code\nexcept Exception: sys.exit(1)\nsys.exit(0 if (code == 200 if pwd else code in (200, 401)) else 1)"]
+    CMD ["python", "-c", "import base64, os, sys, urllib.error, urllib.request; pwd=os.environ.get('HELPDESK_HEALTHCHECK_PASSWORD'); hdrs={'Authorization': 'Basic ' + base64.b64encode(('operator:' + pwd).encode()).decode()} if pwd else {}; req=urllib.request.Request('http://127.0.0.1:5198/healthz', headers=hdrs)\ntry: code=urllib.request.urlopen(req, timeout=3).status\nexcept urllib.error.HTTPError as e: code=e.code\nexcept Exception: sys.exit(1)\nsys.exit(0 if (code == 200 if pwd else code in (200, 401)) else 1)"]
 
 CMD ["python", "-m", "flask", "--app", "helpdesk:create_app", "run", "--host", "0.0.0.0", "--port", "5198", "--no-debugger", "--no-reload"]

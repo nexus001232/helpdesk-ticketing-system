@@ -228,6 +228,7 @@ def run_inc01_docker(transcript: list[str]) -> dict:
         cmd = [
             "docker",
             "run",
+            "--pull=never",
             "-d",
             "--name",
             name,

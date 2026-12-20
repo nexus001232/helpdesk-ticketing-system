@@ -1,0 +1,103 @@
+# Helpdesk Technical Support Lab — Incident Investigation Walkthrough Transcript
+# Environment: Disposable Docker container (jarvis-os:local) on 127.0.0.1:5198
+# Note: Ephemeral temp paths, passwords, hashes, and webhook secrets are scrubbed.
+
+## Chapter 1 (00:00 - 00:20): Fail-Closed Startup Without HELPDESK_PASSWORD_HASH
+$ docker run -d --name helpdesk-walkthrough ... (HELPDESK_PASSWORD_HASH unset)
+$ curl -sS -i http://127.0.0.1:5198/healthz
+HTTP/1.1 503 SERVICE UNAVAILABLE
+Server: Werkzeug/3.1.6 Python/3.14.10
+Date: Sun, 20 Dec 2026 13:17:06 GMT
+Content-Type: text/html; charset=utf-8
+Content-Length: 34
+Cache-Control: no-store
+Referrer-Policy: no-referrer
+X-Frame-Options: DENY
+X-Content-Type-Options: nosniff
+Connection: close
+
+Operator access is not configured.
+Browser GET http://127.0.0.1:5198/ -> HTTP 503 (Operator access is not configured.)
+
+## Chapter 2 (00:20 - 00:48): Read-Only /data Mount Incident (HTTP 500)
+Browser POST http://127.0.0.1:5198/tickets/new -> HTTP 500
+$ docker inspect --format 'mount={{.Destination}} rw={{.RW}}' helpdesk-walkthrough
+mount=/data rw=false source=<tmp-data>
+$ docker logs --tail 25 helpdesk-walkthrough
+172.17.0.1 - - [20/Dec/2026 13:17:26] "GET /healthz HTTP/1.1" 401 -
+172.17.0.1 - - [20/Dec/2026 13:17:28] "GET /tickets/new HTTP/1.1" 401 -
+172.17.0.1 - - [20/Dec/2026 13:17:28] "GET /tickets/new HTTP/1.1" 200 -
+172.17.0.1 - - [20/Dec/2026 13:17:28] "GET /static/desk.css HTTP/1.1" 401 -
+172.17.0.1 - - [20/Dec/2026 13:17:28] "GET /static/desk.css HTTP/1.1" 200 -
+[2026-12-20 13:17:30,996] ERROR in app: Exception on /tickets/new [POST]
+Traceback (most recent call last):
+  File "/opt/pydeps/flask/app.py", line 1511, in wsgi_app
+    response = self.full_dispatch_request()
+  File "/opt/pydeps/flask/app.py", line 919, in full_dispatch_request
+    rv = self.handle_user_exception(e)
+  File "/opt/pydeps/flask/app.py", line 917, in full_dispatch_request
+    rv = self.dispatch_request()
+  File "/opt/pydeps/flask/app.py", line 902, in dispatch_request
+    return self.ensure_sync(self.view_functions[rule.endpoint])(**view_args)  # type: ignore[no-any-return]
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+  File "/app/helpdesk/tickets.py", line 139, in create
+    cursor = db.execute("""
+        INSERT INTO tickets (title, description, category, priority, created_at, updated_at, due_at)
+        VALUES (:title, :description, :category, :priority, :now, :now, :due)
+    """, {**values, "now": now, "due": due})
+sqlite3.OperationalError: attempt to write a readonly database
+172.17.0.1 - - [20/Dec/2026 13:17:30] "POST /tickets/new HTTP/1.1" 500 -
+172.17.0.1 - - [20/Dec/2026 13:17:31] "GET /favicon.ico HTTP/1.1" 401 -
+172.17.0.1 - - [20/Dec/2026 13:17:31] "GET /favicon.ico HTTP/1.1" 404 -
+
+## Chapter 3 (00:48 - 01:08): Remediation — Writable /data Mount & Webhook Secret
+$ docker run -d --read-only -e HELPDESK_PASSWORD_HASH=<redacted> -e HELPDESK_WEBHOOK_SECRET=<redacted> -v <tmp-data>:/data:rw jarvis-os:local ...
+$ docker inspect ... -> mount=/data rw=true source=<tmp-data>
+$ curl -sS -i -u operator:<redacted> http://127.0.0.1:5198/healthz
+HTTP/1.1 200 OK
+Server: Werkzeug/3.1.6 Python/3.14.10
+Date: Sun, 20 Dec 2026 13:17:54 GMT
+Content-Type: application/json
+Content-Length: 51
+Cache-Control: no-store
+Referrer-Policy: no-referrer
+X-Frame-Options: DENY
+X-Content-Type-Options: nosniff
+Connection: close
+
+{"database":"reachable","status":"ok","tickets":0}
+
+## Chapter 4 (01:08 - 01:30): Verified Ticket Creation & Queue Recovery
+Browser POST /tickets/new -> HTTP 303 redirected to http://127.0.0.1:5198/tickets/1 (HD-0001 created)
+Browser navigated to / -> queue displays 1 ticket (HD-0001).
+
+## Chapter 5 (01:30 - 01:46): HMAC-SHA256 Webhook Intake & Idempotent Replay
+$ curl -sS -i -X POST -H "X-Delivery-Id: walk-demo-001" -H "X-Helpdesk-Signature: sha256=..." http://127.0.0.1:5198/api/webhooks/intake
+HTTP/1.1 201 CREATED
+Server: Werkzeug/3.1.6 Python/3.14.10
+Date: Sun, 20 Dec 2026 13:18:34 GMT
+Content-Type: application/json
+Content-Length: 33
+Cache-Control: no-store
+Referrer-Policy: no-referrer
+X-Frame-Options: DENY
+X-Content-Type-Options: nosniff
+Connection: close
+
+{"replayed":false,"ticket_id":2}
+$ # Duplicate retry with identical X-Delivery-Id: walk-demo-001
+HTTP/1.1 200 OK
+Server: Werkzeug/3.1.6 Python/3.14.10
+Date: Sun, 20 Dec 2026 13:18:34 GMT
+Content-Type: application/json
+Content-Length: 32
+Cache-Control: no-store
+Referrer-Policy: no-referrer
+X-Frame-Options: DENY
+X-Content-Type-Options: nosniff
+Connection: close
+
+{"replayed":true,"ticket_id":2}
+$ curl -sS -u operator:<redacted> http://127.0.0.1:5198/healthz
+{"database":"reachable","status":"ok","tickets":2}
+Browser reloaded / -> queue shows 2 tickets (HD-0001 and HD-0002, zero duplicate).

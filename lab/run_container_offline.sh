@@ -11,7 +11,7 @@ else
 fi
 PYDEPS_DIR="${HELPDESK_PYDEPS_DIR:-$("$VENV_PY" -c 'import sysconfig; print(sysconfig.get_path("purelib"))')}"
 IMAGE="${HELPDESK_DOCKER_IMAGE:-jarvis-os:local}"
-CONTAINER_NAME="helpdesk-offline-smoke-$$"
+CONTAINER_NAME="helpdesk-offline-smoke-$$-$RANDOM"
 TMP_DATA_DIR="$(mktemp -d -t helpdesk-smoke-XXXXXX)"
 
 cleanup() {
@@ -27,7 +27,7 @@ OPERATOR_PASS="$("$VENV_PY" -B -c 'import secrets; print("smoke-" + secrets.toke
 PASSWORD_HASH="$("$VENV_PY" -B -c 'import sys; from werkzeug.security import generate_password_hash; print(generate_password_hash(sys.argv[1]))' "$OPERATOR_PASS")"
 WEBHOOK_SECRET="$("$VENV_PY" -B -c 'import secrets; print("whsec-" + secrets.token_hex(12))')"
 
-docker run -d \
+docker run --pull=never -d \
     --name "$CONTAINER_NAME" \
     --read-only \
     --cap-drop ALL \

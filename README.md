@@ -25,9 +25,34 @@ Open `http://127.0.0.1:5198` with username `operator` and the temporary password
 - The target is 4 elapsed hours for High, 24 for Medium, and 72 for Low. Active tickets become overdue when they reach their UTC target. The queue sorts overdue tickets first, then by priority and most recent creation.
 - Export CSV downloads the full set of matching rows with notes and timestamps. The exporter quotes CSV fields and prefixes formula-like text so the included sample records can be opened as spreadsheet data.
 
+## Technical Support Lab
+
+[Watch the incident investigation](docs/incident-walkthrough.webm) or [read the scrubbed transcript](docs/incident-walkthrough-transcript.txt). A read-only database can pass a health check and still reject a ticket. The walkthrough follows the failed write through Docker logs, mount repair, a successful browser submission and a retried monitoring alert.
+
+- [KB-01 · Startup and read-only SQLite](docs/kb/KB-01-service-fail-closed-and-readonly-db.md) covers missing operator configuration and write failures. Use operator Basic auth for `GET /healthz`. It reports database reachability and ticket count. Verify writes separately with a synthetic ticket.
+- [KB-02 · Webhook signatures and retries](docs/kb/KB-02-webhook-signature-and-idempotency.md) covers `POST /api/webhooks/intake`. Set `HELPDESK_WEBHOOK_SECRET` and sign the exact JSON bytes with HMAC-SHA256. Send `X-Helpdesk-Signature: sha256=<hex>` and a unique `X-Delivery-Id`. An identical retry returns the original ticket ID with HTTP 200. Changing the body under that ID returns 409.
+- [KB-03 · Lock recovery](docs/kb/KB-03-sqlite-lock-and-recovery.md) shows how to diagnose a blocked writer. Set `HELPDESK_DB_BUSY_TIMEOUT_MS` to a positive integer to tune SQLite's lock wait (default 5000 ms).
+
+With the development requirements installed, run all three exercises locally and inspect the generated report and transcript.
+
+```bash
+python -B lab/run_incidents.py --no-docker --output-dir "$(mktemp -d)"
+```
+
+For an offline Docker run, omit `--no-docker`. Run `bash lab/run_container_offline.sh` for a separate smoke test. Both require a cached Linux image with compatible Python (`HELPDESK_DOCKER_IMAGE`, default `jarvis-os:local`) and matching installed packages. Override the mounted site-packages directory with `HELPDESK_PYDEPS_DIR`. The smoke script uses `HELPDESK_VENV_PYTHON`, then `.venv/bin/python`, then `python3`.
+
+For an interactive container, stop the local demo first. Compose builds the app and serves it on loopback port 5198. Its temporary database disappears when the container stops.
+
+```bash
+export HELPDESK_PASSWORD_HASH="$(python -c 'from getpass import getpass; from werkzeug.security import generate_password_hash; print(generate_password_hash(getpass("Temporary operator password: ")))')"
+docker compose up --build
+```
+
+[CI](.github/workflows/ci.yml) runs pytest and the three local incidents, validates Compose and the Dockerfile health probe, and checks tracked text for machine-specific paths.
+
 ## Architecture
 
-Flask routes handle requests and validate input. Jinja templates render the queue and forms with a single CSS file. Python's standard `sqlite3` module stores tickets and technicians in two tables with a foreign key. SQL binds user values as parameters. The schema checks ticket states and timestamps. Form tokens protect writes, and a version check prevents stale forms from overwriting newer updates.
+Flask routes handle requests and validate input. Jinja templates render the queue and forms with a single CSS file. SQLite stores tickets, technicians and webhook deliveries. SQL binds user values as parameters. The schema checks ticket states and timestamps. Form tokens protect browser writes, and a version check prevents stale forms from overwriting newer updates.
 
 | Path | Purpose |
 | --- | --- |
