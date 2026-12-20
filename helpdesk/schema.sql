@@ -29,3 +29,10 @@ CREATE TABLE IF NOT EXISTS tickets (
 
 INSERT OR IGNORE INTO technicians (id, name) VALUES
     (1, 'Avery Quinn'), (2, 'Morgan Vale'), (3, 'Riley Chen');
+
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
+    delivery_id TEXT PRIMARY KEY,
+    ticket_id INTEGER NOT NULL REFERENCES tickets(id),
+    payload_sha256 TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);

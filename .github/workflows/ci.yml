@@ -1,0 +1,58 @@
+name: Helpdesk Lab CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: helpdesk-lab-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Install dev dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements-dev.txt
+
+      - name: Run pytest suite
+        run: pytest -v
+
+      - name: Run incident harness (no-docker mode)
+        run: python -B lab/run_incidents.py --no-docker --output-dir "${RUNNER_TEMP:-/tmp}/helpdesk-evidence"
+
+      - name: Verify Dockerfile and compose.yaml
+        run: |
+          test -f Dockerfile
+          test -f compose.yaml
+          HELPDESK_PASSWORD_HASH=ci-check docker compose -f compose.yaml config -q
+          python3 -c '
+          import pathlib
+          dockerfile = pathlib.Path("Dockerfile").read_text(encoding="utf-8")
+          assert "USER 10001:10001" in dockerfile
+          assert "HEALTHCHECK" in dockerfile
+          compose_text = pathlib.Path("compose.yaml").read_text(encoding="utf-8")
+          try:
+              import yaml
+              data = yaml.safe_load(compose_text)
+              assert "services" in data and "helpdesk" in data["services"]
+          except ModuleNotFoundError:
+              assert "services:" in compose_text and "helpdesk:" in compose_text
+          print("Dockerfile and compose.yaml verified.")
+          '
+
+      - name: Check portable paths (no machine-specific paths)
+        run: |
+          PATTERN='/ho''me/|/Us''ers/|C:\\Users\\'
+          ! grep -rnE "$PATTERN" helpdesk lab tests docs .github --exclude='*.png' --exclude='*.webm'

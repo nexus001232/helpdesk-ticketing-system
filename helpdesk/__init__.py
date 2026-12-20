@@ -1,12 +1,20 @@
 import os
+import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from secrets import token_hex
 
-from flask import Flask, Response, render_template, request
+from flask import Flask, Response, jsonify, render_template, request
 from werkzeug.security import check_password_hash
 
-from .db import close_db, init_db_command, seed_demo_command
+from .db import (
+    DEFAULT_BUSY_TIMEOUT_MS,
+    close_db,
+    get_db,
+    init_db_command,
+    resolve_busy_timeout_ms,
+    seed_demo_command,
+)
 from .tickets import bp
 
 
@@ -14,6 +22,7 @@ def create_app(config=None):
     app = Flask(__name__)
     app.config.from_mapping(
         DATABASE=Path(app.instance_path) / "helpdesk.sqlite3",
+        DB_BUSY_TIMEOUT_MS=DEFAULT_BUSY_TIMEOUT_MS,
         SECRET_KEY=token_hex(32),
         MAX_CONTENT_LENGTH=64 * 1024,
         SESSION_COOKIE_SAMESITE="Lax",
@@ -21,10 +30,15 @@ def create_app(config=None):
     app.config.from_prefixed_env(prefix="HELPDESK")
     if config is not None:
         app.config.update(config)
+    app.config["DB_BUSY_TIMEOUT_MS"] = resolve_busy_timeout_ms(
+        app.config.get("DB_BUSY_TIMEOUT_MS")
+    )
     os.makedirs(Path(app.config["DATABASE"]).parent, exist_ok=True)
 
     @app.before_request
     def require_operator():
+        if request.method == "POST" and request.path == "/api/webhooks/intake":
+            return None
         if app.testing and config and config.get("TESTING") and not app.config.get("PASSWORD_HASH"):
             return None
         password_hash = app.config.get("PASSWORD_HASH")
@@ -36,6 +50,14 @@ def create_app(config=None):
             return None
         return Response("Sign in required.", 401,
                         {"WWW-Authenticate": 'Basic realm="Help Desk"'})
+
+    @app.get("/healthz")
+    def healthz():
+        try:
+            row = get_db().execute("SELECT COUNT(*) AS count FROM tickets").fetchone()
+        except sqlite3.Error:
+            return jsonify({"status": "degraded", "database": "unavailable"}), 503
+        return jsonify({"status": "ok", "database": "reachable", "tickets": row["count"]}), 200
 
     @app.after_request
     def protect_response(response):
