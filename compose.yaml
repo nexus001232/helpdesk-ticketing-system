@@ -1,0 +1,26 @@
+# Fictional single-operator demo configuration for local loopback evaluation only.
+# Do not expose directly to untrusted networks or store real customer/production secrets here.
+services:
+  helpdesk:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "127.0.0.1:5198:5198"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+      - /data:uid=10001,gid=10001,mode=0755
+    environment:
+      HELPDESK_DATABASE: /data/helpdesk.sqlite3
+      HELPDESK_DB_BUSY_TIMEOUT_MS: "5000"
+      HELPDESK_PASSWORD_HASH: "${HELPDESK_PASSWORD_HASH:?Set HELPDESK_PASSWORD_HASH before starting}"
+      HELPDESK_WEBHOOK_SECRET: "${HELPDESK_WEBHOOK_SECRET:-}"
+    command:
+      - /bin/sh
+      - -c
+      - "python -m flask --app helpdesk:create_app init-db && exec python -m flask --app helpdesk:create_app run --host 0.0.0.0 --port 5198 --no-debugger --no-reload"

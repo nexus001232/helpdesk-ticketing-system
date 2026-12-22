@@ -1,0 +1,40 @@
+Helpdesk Support Lab Incident Run (2026-12-20T12:09:16.645235+00:00)
+Mode: docker
+
+=== INC-01: Linux Service / Container Fail-Closed & Read-Only DB (Docker) ===
+$ docker run -d --name helpdesk-inc01-fail-a-8974c509 -p 127.0.0.1:35751:5198 -v <repo>:/app:ro -v <pydeps>:/opt/pydeps:ro -v <data>:/data:rw jarvis-os:local python3 -B -m flask --app helpdesk:create_app run --host 0.0.0.0 --port 5198
+container_id=8bdeb2497be6
+GET / -> HTTP 503 (Operator access is not configured.)
+GET /healthz -> HTTP 503 (Operator access is not configured.)
+$ docker run -d --name helpdesk-inc01-fail-b-8d63caa0 -p 127.0.0.1:35805:5198 -v <repo>:/app:ro -v <pydeps>:/opt/pydeps:ro -v <data>:/data:ro -e HELPDESK_PASSWORD_HASH=<redacted> jarvis-os:local python3 -B -m flask --app helpdesk:create_app run --host 0.0.0.0 --port 5198
+container_id=52d2e6e33efe
+GET /healthz (ro mount) -> HTTP 200 {"database":"reachable","status":"ok","tickets":0}
+GET /tickets/new (ro mount) -> HTTP 200
+POST /tickets/new (ro mount) -> HTTP 500
+  log: [2026-12-20 12:09:18,973] ERROR in app: Exception on /tickets/new [POST]
+  log: sqlite3.OperationalError: attempt to write a readonly database
+$ docker run -d --name helpdesk-inc01-recover-ba0431ad -p 127.0.0.1:40033:5198 -v <repo>:/app:ro -v <pydeps>:/opt/pydeps:ro -v <data>:/data:rw -e HELPDESK_PASSWORD_HASH=<redacted> jarvis-os:local python3 -B -m flask --app helpdesk:create_app run --host 0.0.0.0 --port 5198
+container_id=85f0b1ff08f7
+Recovery GET /healthz (before) -> HTTP 200 {"database":"reachable","status":"ok","tickets":0}
+Recovery POST /tickets/new -> HTTP 303 Location=/tickets/1
+Recovery GET /tickets/1 -> HTTP 200
+Recovery GET /healthz (after) -> HTTP 200 {"database":"reachable","status":"ok","tickets":1}
+
+=== INC-02: API / Webhook Delivery, Signature, Validation & Idempotency ===
+Failure A (missing secret) POST /api/webhooks/intake -> HTTP 503 {"error":"Webhook intake is not configured."}
+Failure B (invalid signature) POST /api/webhooks/intake -> HTTP 401 {"error":"Invalid or missing webhook signature."}
+Failure C (invalid fields) POST /api/webhooks/intake -> HTTP 422 {"error":"Invalid ticket payload.","fields":{"category":"Choose a category.","title":"Enter the title."}}
+Recovery (valid delivery) POST /api/webhooks/intake -> HTTP 201 {"replayed":false,"ticket_id":1}
+Recovery (duplicate retry) POST /api/webhooks/intake -> HTTP 200 {"replayed":true,"ticket_id":1}
+SQLite verification: tickets=1, webhook_deliveries=1
+
+=== INC-03: SQLite Write Lock & Optimistic Concurrency Recovery ===
+Failure A (50ms busy_timeout under BEGIN IMMEDIATE lock) POST /tickets/new -> HTTP 500
+  log: [2026-12-20 20:09:22,548] ERROR in app: Exception on /tickets/new [POST]
+  log: sqlite3.OperationalError: database is locked
+Concurrent update (version=1) -> HTTP 303
+Failure B (stale version=1 edit) POST /tickets/1 -> HTTP 409
+PRAGMA integrity_check (primary) -> ok (tickets=1)
+Backup & restore PRAGMA integrity_check -> ok (tickets=1)
+Recovery (5000ms timeout, version=2 edit) POST /tickets/1 -> HTTP 303, final status=Resolved, version=3
+

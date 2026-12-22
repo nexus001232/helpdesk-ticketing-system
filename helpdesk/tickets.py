@@ -1,12 +1,18 @@
 import csv
+import hashlib
+import hmac
 import io
+import json
+import os
+import re
 from datetime import datetime, timezone
 from hmac import compare_digest
 from secrets import token_hex
 from time import time
 
 from flask import (
-    Blueprint, Response, abort, flash, redirect, render_template, request, session, url_for,
+    Blueprint, Response, abort, current_app, flash, jsonify, redirect, render_template, request,
+    session, url_for,
 )
 
 from .db import get_db
@@ -18,6 +24,7 @@ STATUSES = ("Open", "In Progress", "Resolved", "Closed")
 NEXT_STATUS = dict(zip(STATUSES[:-1], STATUSES[1:]))
 DUE_HOURS = {"High": 4, "Medium": 24, "Low": 72}
 ACTIVE = "status IN ('Open', 'In Progress')"
+DELIVERY_ID_RE = re.compile(r"^[A-Za-z0-9._:@/-]{1,128}$")
 
 TICKET_SELECT = """
     SELECT t.*, COALESCE(technicians.name, 'Unassigned') AS assignee
@@ -40,6 +47,8 @@ def csrf_token():
 @bp.before_request
 def protect_forms():
     if request.method == "POST":
+        if request.path == "/api/webhooks/intake":
+            return None
         expected = session.get("csrf_token", "")
         submitted = request.form.get("csrf_token", "")
         if not expected or not compare_digest(expected.encode(), submitted.encode()):
@@ -246,3 +255,88 @@ def export():
         "Content-Disposition": 'attachment; filename="helpdesk-tickets.csv"',
         "Cache-Control": "no-store",
     })
+
+
+def _webhook_secret():
+    if "WEBHOOK_SECRET" in current_app.config:
+        secret = current_app.config["WEBHOOK_SECRET"]
+    else:
+        secret = os.environ.get("HELPDESK_WEBHOOK_SECRET")
+    if secret is None or isinstance(secret, bool):
+        return None
+    text = str(secret)
+    return text.encode("utf-8") if text else None
+
+
+@bp.post("/api/webhooks/intake")
+def webhook_intake():
+    secret = _webhook_secret()
+    if secret is None:
+        return jsonify({"error": "Webhook intake is not configured."}), 503
+
+    raw_body = request.get_data(cache=True)
+    sig_header = request.headers.get("X-Helpdesk-Signature", "")
+    if not sig_header.startswith("sha256="):
+        return jsonify({"error": "Invalid or missing webhook signature."}), 401
+    provided_sig = sig_header[7:]
+    expected_sig = hmac.new(secret, raw_body, hashlib.sha256).hexdigest()
+    if not compare_digest(expected_sig, provided_sig.lower()):
+        return jsonify({"error": "Invalid or missing webhook signature."}), 401
+
+    delivery_id = request.headers.get("X-Delivery-Id", "")
+    if not DELIVERY_ID_RE.fullmatch(delivery_id):
+        return jsonify({"error": "Valid X-Delivery-Id header is required."}), 400
+
+    try:
+        payload = json.loads(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return jsonify({"error": "Request body must be valid JSON."}), 400
+    if not isinstance(payload, dict):
+        return jsonify({"error": "Request body must be a JSON object."}), 400
+
+    values = {}
+    errors = {}
+    for field in ("title", "description", "category", "priority"):
+        raw = payload.get(field, "")
+        if not isinstance(raw, str):
+            values[field] = ""
+            errors[field] = f"Invalid {field}."
+        else:
+            values[field] = raw.strip()
+
+    if "title" not in errors:
+        validate_text(values, errors, "title", "title", 100, required=True)
+    if "description" not in errors:
+        validate_text(values, errors, "description", "issue description", 3000, required=True)
+    if "category" not in errors and values["category"] not in CATEGORIES:
+        errors["category"] = "Choose a category."
+    if "priority" not in errors and values["priority"] not in PRIORITIES:
+        errors["priority"] = "Choose a priority."
+    if errors:
+        return jsonify({"error": "Invalid ticket payload.", "fields": errors}), 422
+
+    payload_sha256 = hashlib.sha256(raw_body).hexdigest()
+    now = now_seconds()
+    due = now + DUE_HOURS[values["priority"]] * 3600
+    db = get_db()
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        existing = db.execute(
+            "SELECT ticket_id, payload_sha256 FROM webhook_deliveries WHERE delivery_id = ?",
+            (delivery_id,),
+        ).fetchone()
+        if existing is not None:
+            if not compare_digest(existing["payload_sha256"], payload_sha256):
+                return jsonify({"error": "Delivery ID already used with a different payload."}), 409
+            return jsonify({"ticket_id": existing["ticket_id"], "replayed": True}), 200
+        cursor = db.execute("""
+            INSERT INTO tickets (title, description, category, priority, created_at, updated_at, due_at)
+            VALUES (:title, :description, :category, :priority, :now, :now, :due)
+        """, {**values, "now": now, "due": due})
+        ticket_id = cursor.lastrowid
+        db.execute("""
+            INSERT INTO webhook_deliveries (delivery_id, ticket_id, payload_sha256, created_at)
+            VALUES (?, ?, ?, ?)
+        """, (delivery_id, ticket_id, payload_sha256, now))
+
+    return jsonify({"ticket_id": ticket_id, "replayed": False}), 201

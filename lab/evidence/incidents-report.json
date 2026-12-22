@@ -1,0 +1,117 @@
+{
+  "generated_at_utc": "2026-12-20T12:09:23.511933+00:00",
+  "mode": "docker",
+  "incidents": [
+    {
+      "id": "INC-01",
+      "title": "Service fail-closed without password hash and read-only SQLite mount failure",
+      "execution_mode": "docker",
+      "image": "jarvis-os:local",
+      "failure_a": {
+        "scenario": "Container started without HELPDESK_PASSWORD_HASH",
+        "root_status": 503,
+        "healthz_status": 503,
+        "body": "Operator access is not configured."
+      },
+      "failure_b": {
+        "scenario": "Container started with read-only mounted DB directory (/data:ro)",
+        "healthz_status": 200,
+        "create_post_status": 500,
+        "log_excerpt": [
+          "[2026-12-20 12:09:18,973] ERROR in app: Exception on /tickets/new [POST]",
+          "sqlite3.OperationalError: attempt to write a readonly database"
+        ]
+      },
+      "remediation_and_recovery": {
+        "healthz_before_status": 200,
+        "healthz_before_body": {
+          "database": "reachable",
+          "status": "ok",
+          "tickets": 0
+        },
+        "create_post_status": 303,
+        "detail_get_status": 200,
+        "healthz_after_status": 200,
+        "healthz_after_body": {
+          "database": "reachable",
+          "status": "ok",
+          "tickets": 1
+        }
+      },
+      "passed": true
+    },
+    {
+      "id": "INC-02",
+      "title": "Webhook intake misconfiguration, signature rejection, payload validation, and idempotent replay",
+      "failure_a": {
+        "scenario": "Missing HELPDESK_WEBHOOK_SECRET",
+        "status": 503,
+        "body": {
+          "error": "Webhook intake is not configured."
+        }
+      },
+      "failure_b": {
+        "scenario": "Invalid X-Helpdesk-Signature",
+        "status": 401,
+        "body": {
+          "error": "Invalid or missing webhook signature."
+        }
+      },
+      "failure_c": {
+        "scenario": "Missing title and invalid category",
+        "status": 422,
+        "body": {
+          "error": "Invalid ticket payload.",
+          "fields": {
+            "category": "Choose a category.",
+            "title": "Enter the title."
+          }
+        }
+      },
+      "remediation_and_recovery": {
+        "first_delivery_status": 201,
+        "first_delivery_body": {
+          "replayed": false,
+          "ticket_id": 1
+        },
+        "duplicate_retry_status": 200,
+        "duplicate_retry_body": {
+          "replayed": true,
+          "ticket_id": 1
+        },
+        "sqlite_ticket_count": 1,
+        "sqlite_delivery_count": 1
+      },
+      "passed": true
+    },
+    {
+      "id": "INC-03",
+      "title": "SQLite write lock contention, optimistic concurrency 409, and backup/restore recovery",
+      "failure_a": {
+        "scenario": "External BEGIN IMMEDIATE lock with HELPDESK_DB_BUSY_TIMEOUT_MS=50",
+        "create_post_status": 500,
+        "log_excerpt": [
+          "[2026-12-20 20:09:22,548] ERROR in app: Exception on /tickets/new [POST]",
+          "sqlite3.OperationalError: database is locked"
+        ]
+      },
+      "failure_b": {
+        "scenario": "Stale edit submitting version=1 after update bumped version=2",
+        "concurrent_update_status": 303,
+        "stale_edit_status": 409
+      },
+      "remediation_and_recovery": {
+        "primary_integrity_check": "ok",
+        "restored_integrity_check": "ok",
+        "primary_ticket_count": 1,
+        "restored_ticket_count": 1,
+        "busy_timeout_ms": 5000,
+        "fresh_edit_status": 303,
+        "final_ticket_status": "Resolved",
+        "final_ticket_version": 3
+      },
+      "passed": true
+    }
+  ],
+  "all_passed": true
+}
