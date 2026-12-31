@@ -151,6 +151,11 @@ def validate_text(values, errors, key, label, limit, *, required=False):
         errors[key] = f"Enter the {label}."
     elif len(value) > limit or "\x00" in value:
         errors[key] = f"Use up to {limit:,} characters of text for the {label}."
+    else:
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError:
+            errors[key] = f"Use valid Unicode text for the {label}."
 
 
 def get_ticket(ticket_id):
@@ -280,7 +285,9 @@ def webhook_intake():
         return jsonify({"error": "Invalid or missing webhook signature."}), 401
     provided_sig = sig_header[7:]
     expected_sig = hmac.new(secret, raw_body, hashlib.sha256).hexdigest()
-    if not compare_digest(expected_sig, provided_sig.lower()):
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", provided_sig) or not compare_digest(
+        expected_sig, provided_sig.lower()
+    ):
         return jsonify({"error": "Invalid or missing webhook signature."}), 401
 
     delivery_id = request.headers.get("X-Delivery-Id", "")
